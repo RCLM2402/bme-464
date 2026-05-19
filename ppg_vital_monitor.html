@@ -1,0 +1,725 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>PPG Vital Monitor</title>
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Rajdhani:wght@300;400;600;700&display=swap" rel="stylesheet"/>
+<style>
+  :root {
+    --bg:       #080c10;
+    --surface:  #0d1520;
+    --border:   #1a2d40;
+    --cyan:     #00e5ff;
+    --green:    #00ff88;
+    --amber:    #ffb400;
+    --red:      #ff3358;
+    --muted:    #3a5570;
+    --text:     #c8dde8;
+    --dim:      #4a6a80;
+    --font-mono: 'Share Tech Mono', monospace;
+    --font-ui:   'Rajdhani', sans-serif;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-ui);
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* ── GRID NOISE OVERLAY ─────────────────────────── */
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background-image:
+      linear-gradient(rgba(0,229,255,.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(0,229,255,.03) 1px, transparent 1px);
+    background-size: 40px 40px;
+    pointer-events: none; z-index: 0;
+  }
+
+  /* ── HEADER ─────────────────────────────────────── */
+  header {
+    position: relative; z-index: 10;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 18px 28px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(13,21,32,.9);
+    backdrop-filter: blur(8px);
+  }
+  .logo {
+    font-family: var(--font-mono);
+    font-size: 1.1rem;
+    color: var(--cyan);
+    letter-spacing: .12em;
+    text-shadow: 0 0 14px rgba(0,229,255,.6);
+  }
+  .logo span { color: var(--muted); }
+
+  #ble-btn {
+    display: flex; align-items: center; gap: 10px;
+    padding: 9px 22px;
+    background: transparent;
+    border: 1px solid var(--cyan);
+    border-radius: 4px;
+    color: var(--cyan);
+    font-family: var(--font-ui);
+    font-weight: 600;
+    font-size: .95rem;
+    letter-spacing: .08em;
+    cursor: pointer;
+    transition: background .2s, box-shadow .2s;
+  }
+  #ble-btn:hover { background: rgba(0,229,255,.08); box-shadow: 0 0 16px rgba(0,229,255,.25); }
+  #ble-btn.connected { border-color: var(--green); color: var(--green); }
+  #ble-btn.connected:hover { background: rgba(0,255,136,.07); box-shadow: 0 0 16px rgba(0,255,136,.2); }
+
+  .dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: var(--cyan);
+    box-shadow: 0 0 8px var(--cyan);
+    animation: pulse-dot 1.8s ease-in-out infinite;
+  }
+  .dot.off { background: var(--muted); box-shadow: none; animation: none; }
+  .dot.connected { background: var(--green); box-shadow: 0 0 8px var(--green); }
+
+  @keyframes pulse-dot {
+    0%,100% { opacity:1; }
+    50%      { opacity:.3; }
+  }
+
+  /* ── STATUS BAR ─────────────────────────────────── */
+  #status-bar {
+    position: relative; z-index: 5;
+    text-align: center;
+    padding: 7px 20px;
+    font-family: var(--font-mono);
+    font-size: .78rem;
+    letter-spacing: .1em;
+    color: var(--dim);
+    border-bottom: 1px solid var(--border);
+    background: rgba(8,12,16,.7);
+    transition: color .3s;
+  }
+  #status-bar.active   { color: var(--cyan); }
+  #status-bar.ok       { color: var(--green); }
+  #status-bar.warn     { color: var(--amber); }
+  #status-bar.error    { color: var(--red); }
+
+  /* ── MAIN LAYOUT ────────────────────────────────── */
+  main {
+    position: relative; z-index: 5;
+    max-width: 1140px; margin: 0 auto;
+    padding: 28px 20px 48px;
+    display: grid;
+    grid-template-rows: auto auto auto;
+    gap: 22px;
+  }
+
+  /* ── PPG WAVEFORM ───────────────────────────────── */
+  .waveform-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .card-title {
+    display: flex; align-items: center; gap: 8px;
+    padding: 10px 16px;
+    font-family: var(--font-mono);
+    font-size: .75rem;
+    letter-spacing: .14em;
+    color: var(--dim);
+    border-bottom: 1px solid var(--border);
+  }
+  .card-title .indicator {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: var(--cyan);
+    box-shadow: 0 0 6px var(--cyan);
+  }
+
+  #ppg-canvas {
+    display: block;
+    width: 100%; height: 130px;
+    background: #060a0e;
+  }
+
+  /* ── VITALS GRID ────────────────────────────────── */
+  .vitals-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 16px;
+  }
+
+  .vital-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 18px 16px 14px;
+    display: flex; flex-direction: column; gap: 6px;
+    position: relative;
+    overflow: hidden;
+    transition: border-color .3s, box-shadow .3s;
+  }
+  .vital-card::before {
+    content: '';
+    position: absolute; top: 0; left: 0; right: 0;
+    height: 2px;
+    background: var(--accent, var(--cyan));
+    box-shadow: 0 0 8px var(--accent, var(--cyan));
+  }
+  .vital-card:hover {
+    border-color: var(--accent, var(--cyan));
+    box-shadow: 0 4px 24px rgba(0,229,255,.08);
+  }
+
+  .vital-label {
+    font-family: var(--font-mono);
+    font-size: .68rem;
+    letter-spacing: .14em;
+    color: var(--dim);
+    text-transform: uppercase;
+  }
+  .vital-value {
+    font-family: var(--font-mono);
+    font-size: 2.6rem;
+    line-height: 1;
+    color: var(--accent, var(--cyan));
+    text-shadow: 0 0 14px var(--accent, var(--cyan));
+    letter-spacing: .04em;
+    transition: text-shadow .4s;
+  }
+  .vital-value.dim-val {
+    color: var(--muted);
+    text-shadow: none;
+  }
+  .vital-unit {
+    font-family: var(--font-ui);
+    font-size: .82rem;
+    font-weight: 300;
+    color: var(--dim);
+    letter-spacing: .06em;
+    margin-top: 2px;
+  }
+
+  /* specific card accents */
+  .card-hr    { --accent: #00e5ff; }
+  .card-spo2  { --accent: #00ff88; }
+  .card-sys   { --accent: #ff8a65; }
+  .card-dia   { --accent: #ff8a65; }
+  .card-hrv   { --accent: #b388ff; }
+  .card-stress{ --accent: #ffb400; }
+
+  /* SpO2 zone badge */
+  .spo2-zone {
+    display: inline-block;
+    margin-top: 4px;
+    padding: 2px 8px;
+    border-radius: 3px;
+    font-family: var(--font-mono);
+    font-size: .68rem;
+    letter-spacing: .1em;
+    font-weight: 600;
+    background: var(--muted);
+    color: #000;
+    transition: background .4s;
+  }
+  .spo2-zone.normal   { background: #00ff88; }
+  .spo2-zone.marginal { background: #ffb400; }
+  .spo2-zone.low      { background: #ff3358; color: #fff; }
+
+  /* stress zone bar */
+  .stress-bar-wrap {
+    width: 100%;
+    height: 4px;
+    background: rgba(255,255,255,.06);
+    border-radius: 2px;
+    margin-top: 6px;
+    overflow: hidden;
+  }
+  .stress-bar {
+    height: 100%;
+    border-radius: 2px;
+    background: var(--amber);
+    box-shadow: 0 0 8px var(--amber);
+    transition: width .8s ease;
+  }
+
+  /* ── BP ROW ─────────────────────────────────────── */
+  .bp-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+
+  /* ── BOTTOM INFO ────────────────────────────────── */
+  .info-row {
+    display: flex; flex-wrap: wrap; gap: 10px;
+    justify-content: center;
+  }
+  .info-chip {
+    display: flex; align-items: center; gap: 6px;
+    padding: 5px 12px;
+    background: rgba(255,255,255,.03);
+    border: 1px solid var(--border);
+    border-radius: 100px;
+    font-family: var(--font-mono);
+    font-size: .72rem;
+    color: var(--dim);
+    letter-spacing: .07em;
+  }
+  .info-chip .c { color: var(--cyan); }
+
+  /* ── OVERLAY — not supported ────────────────────── */
+  #overlay {
+    position: fixed; inset: 0; z-index: 100;
+    background: rgba(8,12,16,.97);
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    gap: 20px;
+    text-align: center;
+    transition: opacity .4s;
+  }
+  #overlay.hidden { opacity: 0; pointer-events: none; }
+
+  .overlay-icon {
+    font-size: 3.5rem;
+    line-height: 1;
+    filter: drop-shadow(0 0 20px rgba(0,229,255,.5));
+  }
+  .overlay-title {
+    font-family: var(--font-mono);
+    font-size: 1.3rem;
+    color: var(--cyan);
+    letter-spacing: .14em;
+    text-shadow: 0 0 12px rgba(0,229,255,.5);
+  }
+  .overlay-sub {
+    font-family: var(--font-ui);
+    font-size: 1rem;
+    color: var(--dim);
+    max-width: 340px;
+    line-height: 1.6;
+    font-weight: 300;
+  }
+  .overlay-btn {
+    padding: 11px 32px;
+    background: transparent;
+    border: 1px solid var(--cyan);
+    border-radius: 4px;
+    color: var(--cyan);
+    font-family: var(--font-ui);
+    font-weight: 600;
+    font-size: 1rem;
+    letter-spacing: .1em;
+    cursor: pointer;
+    transition: background .2s, box-shadow .2s;
+  }
+  .overlay-btn:hover { background: rgba(0,229,255,.09); box-shadow: 0 0 20px rgba(0,229,255,.3); }
+  #ble-unsupported { display: none; }
+
+  /* ── ANIMATIONS ─────────────────────────────────── */
+  @keyframes fadeUp {
+    from { opacity: 0; transform: translateY(12px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+  .vital-card { animation: fadeUp .5s ease both; }
+  .vital-card:nth-child(1) { animation-delay: .05s; }
+  .vital-card:nth-child(2) { animation-delay: .10s; }
+  .vital-card:nth-child(3) { animation-delay: .15s; }
+  .vital-card:nth-child(4) { animation-delay: .20s; }
+  .vital-card:nth-child(5) { animation-delay: .25s; }
+  .vital-card:nth-child(6) { animation-delay: .30s; }
+
+  /* beat flash */
+  @keyframes beat-flash {
+    0%   { box-shadow: 0 0 0 0 rgba(0,229,255,.55); }
+    40%  { box-shadow: 0 0 0 8px rgba(0,229,255,0); }
+    100% { box-shadow: 0 0 0 0 rgba(0,229,255,0); }
+  }
+  .card-hr.beat { animation: beat-flash .35s ease; }
+
+  @media (max-width:600px) {
+    .vitals-grid { grid-template-columns: 1fr 1fr; }
+    .vital-value { font-size: 2rem; }
+  }
+</style>
+</head>
+<body>
+
+<!-- HEADER -->
+<header>
+  <div class="logo">PPG<span>/</span>VITAL<span>-</span>MONITOR</div>
+  <button id="ble-btn">
+    <span class="dot off" id="dot"></span>
+    <span id="ble-btn-text">CONNECT BLE</span>
+  </button>
+</header>
+
+<!-- STATUS BAR -->
+<div id="status-bar">DISCONNECTED — press CONNECT BLE to begin</div>
+
+<!-- MAIN -->
+<main>
+
+  <!-- PPG WAVEFORM -->
+  <div class="waveform-card">
+    <div class="card-title">
+      <span class="indicator"></span>
+      PPG WAVEFORM — IR CHANNEL
+    </div>
+    <canvas id="ppg-canvas"></canvas>
+  </div>
+
+  <!-- VITALS -->
+  <div class="vitals-grid">
+
+    <div class="vital-card card-hr" id="card-hr">
+      <div class="vital-label">Heart Rate</div>
+      <div class="vital-value dim-val" id="val-hr">--</div>
+      <div class="vital-unit">BPM</div>
+    </div>
+
+    <div class="vital-card card-spo2">
+      <div class="vital-label">SpO₂</div>
+      <div class="vital-value dim-val" id="val-spo2">--</div>
+      <div class="vital-unit">% saturation</div>
+      <span class="spo2-zone" id="spo2-zone">—</span>
+    </div>
+
+    <div class="vital-card card-sys">
+      <div class="vital-label">Systolic BP *</div>
+      <div class="vital-value dim-val" id="val-sys">--</div>
+      <div class="vital-unit">mmHg</div>
+    </div>
+
+    <div class="vital-card card-dia">
+      <div class="vital-label">Diastolic BP *</div>
+      <div class="vital-value dim-val" id="val-dia">--</div>
+      <div class="vital-unit">mmHg</div>
+    </div>
+
+    <div class="vital-card card-hrv">
+      <div class="vital-label">HRV · RMSSD</div>
+      <div class="vital-value dim-val" id="val-hrv">--</div>
+      <div class="vital-unit">ms</div>
+    </div>
+
+    <div class="vital-card card-stress">
+      <div class="vital-label">Stress Index</div>
+      <div class="vital-value dim-val" id="val-stress">--</div>
+      <div class="vital-unit" id="val-stress-label">/ 100</div>
+      <div class="stress-bar-wrap">
+        <div class="stress-bar" id="stress-bar" style="width:0%"></div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- INFO CHIPS -->
+  <div class="info-row">
+    <div class="info-chip">Device <span class="c" id="chip-device">—</span></div>
+    <div class="info-chip">State  <span class="c" id="chip-state">—</span></div>
+    <div class="info-chip">Finger <span class="c" id="chip-finger">—</span></div>
+    <div class="info-chip">* BP is HR-based estimate</div>
+  </div>
+
+</main>
+
+<!-- NOT SUPPORTED OVERLAY -->
+<div id="overlay">
+  <div class="overlay-icon">📡</div>
+  <div class="overlay-title">WEB BLUETOOTH REQUIRED</div>
+  <div class="overlay-sub" id="overlay-msg">
+    Open this page in <strong>Google Chrome</strong> (desktop or Android) to use Web Bluetooth and connect to your PPG-VITAL-MONITOR device.
+  </div>
+  <button class="overlay-btn" id="overlay-ok">GOT IT</button>
+  <div id="ble-unsupported" style="color:var(--red);font-family:var(--font-mono);font-size:.8rem;">
+    Web Bluetooth is not supported in this browser.
+  </div>
+</div>
+
+<script>
+// ── BLE CONFIG ────────────────────────────────────────────
+const SERVICE_UUID  = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+const TX_CHAR_UUID  = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
+
+// ── PPG CANVAS ────────────────────────────────────────────
+const canvas  = document.getElementById('ppg-canvas');
+const ctx     = canvas.getContext('2d');
+const PPG_HISTORY = 400;  // samples to keep
+const ppgBuf  = new Float32Array(PPG_HISTORY);    // ring buffer
+let   ppgHead = 0;
+let   ppgMin  = -1000, ppgMax = 1000;  // auto-scale
+
+function resizeCanvas() {
+  canvas.width  = canvas.offsetWidth;
+  canvas.height = canvas.offsetHeight;
+}
+resizeCanvas();
+window.addEventListener('resize', resizeCanvas);
+
+function pushPpg(v) {
+  ppgBuf[ppgHead % PPG_HISTORY] = v;
+  ppgHead++;
+  // rolling min/max
+  ppgMin = Infinity; ppgMax = -Infinity;
+  const n = Math.min(ppgHead, PPG_HISTORY);
+  for (let i = 0; i < n; i++) {
+    const val = ppgBuf[i];
+    if (val < ppgMin) ppgMin = val;
+    if (val > ppgMax) ppgMax = val;
+  }
+  if (ppgMax - ppgMin < 200) { ppgMin -= 100; ppgMax += 100; }
+}
+
+function drawWave() {
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+
+  // grid
+  ctx.strokeStyle = 'rgba(0,229,255,.04)';
+  ctx.lineWidth = 1;
+  for (let x = 0; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke(); }
+  for (let y = 0; y < H; y += 32) { ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke(); }
+
+  // centre line
+  ctx.strokeStyle = 'rgba(0,229,255,.09)';
+  ctx.beginPath(); ctx.moveTo(0, H/2); ctx.lineTo(W, H/2); ctx.stroke();
+
+  const n = Math.min(ppgHead, PPG_HISTORY);
+  if (n < 2) { requestAnimationFrame(drawWave); return; }
+
+  // gradient stroke
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0,   'rgba(0,229,255,.9)');
+  grad.addColorStop(.5,  'rgba(0,229,255,1)');
+  grad.addColorStop(1,   'rgba(0,229,255,.9)');
+
+  ctx.strokeStyle = grad;
+  ctx.lineWidth = 2;
+  ctx.shadowColor = '#00e5ff';
+  ctx.shadowBlur  = 6;
+  ctx.lineJoin = 'round';
+  ctx.lineCap  = 'round';
+  ctx.beginPath();
+
+  const range = ppgMax - ppgMin || 1;
+
+  for (let i = 0; i < n; i++) {
+    const idx = (ppgHead - n + i + PPG_HISTORY) % PPG_HISTORY;
+    const x = (i / (n - 1)) * W;
+    const y = H - ((ppgBuf[idx] - ppgMin) / range) * (H - 12) - 6;
+    if (i === 0) ctx.moveTo(x, y);
+    else         ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  requestAnimationFrame(drawWave);
+}
+drawWave();
+
+// ── DOM REFS ──────────────────────────────────────────────
+const bleBtn      = document.getElementById('ble-btn');
+const bleBtnText  = document.getElementById('ble-btn-text');
+const dot         = document.getElementById('dot');
+const statusBar   = document.getElementById('status-bar');
+const overlay     = document.getElementById('overlay');
+const overlayMsg  = document.getElementById('overlay-msg');
+const overlayOk   = document.getElementById('overlay-ok');
+
+const valHr      = document.getElementById('val-hr');
+const valSpo2    = document.getElementById('val-spo2');
+const valSys     = document.getElementById('val-sys');
+const valDia     = document.getElementById('val-dia');
+const valHrv     = document.getElementById('val-hrv');
+const valStress  = document.getElementById('val-stress');
+const valStressL = document.getElementById('val-stress-label');
+const spo2zone   = document.getElementById('spo2-zone');
+const stressBar  = document.getElementById('stress-bar');
+const cardHr     = document.getElementById('card-hr');
+const chipDev    = document.getElementById('chip-device');
+const chipState  = document.getElementById('chip-state');
+const chipFinger = document.getElementById('chip-finger');
+
+// ── BROWSER CHECK ─────────────────────────────────────────
+if (!navigator.bluetooth) {
+  overlay.classList.remove('hidden');
+  document.getElementById('ble-unsupported').style.display = 'block';
+  overlayOk.textContent = 'CLOSE';
+} else {
+  overlay.classList.add('hidden');
+}
+
+overlayOk.addEventListener('click', () => overlay.classList.add('hidden'));
+
+// ── STATUS ────────────────────────────────────────────────
+function setStatus(msg, cls) {
+  statusBar.textContent = msg;
+  statusBar.className = cls || '';
+}
+
+// ── UPDATE UI ─────────────────────────────────────────────
+let lastHr = 0;
+function updateVitals(data) {
+  chipState.textContent  = data.state  || '—';
+  chipFinger.textContent = data.finger ? 'PRESENT' : 'ABSENT';
+
+  // HR
+  const hr = data.hr || 0;
+  if (hr > 0) {
+    valHr.textContent = Math.round(hr);
+    valHr.classList.remove('dim-val');
+    if (hr !== lastHr) {
+      cardHr.classList.remove('beat');
+      void cardHr.offsetWidth;
+      cardHr.classList.add('beat');
+    }
+  } else {
+    valHr.textContent = '--';
+    valHr.classList.add('dim-val');
+  }
+  lastHr = hr;
+
+  // SpO2
+  const sp = data.spo2 || 0;
+  if (sp > 0) {
+    valSpo2.textContent = Math.round(sp);
+    valSpo2.classList.remove('dim-val');
+    const s = data.spo2Status || '?';
+    spo2zone.textContent = s === 'N' ? 'NORMAL ≥98%' : s === 'V' ? 'MARGINAL 95-97%' : s === 'L' ? 'LOW <95%' : s === 'CAL' ? 'CALIBRATING' : s === 'NO_FINGER' ? 'NO FINGER' : '—';
+    spo2zone.className = 'spo2-zone ' + (s === 'N' ? 'normal' : s === 'V' ? 'marginal' : s === 'L' ? 'low' : '');
+  } else {
+    valSpo2.textContent = '--';
+    valSpo2.classList.add('dim-val');
+    spo2zone.textContent = '—'; spo2zone.className = 'spo2-zone';
+  }
+
+  // BP
+  const sys = data.sys || 0, dia = data.dia || 0;
+  if (sys > 0) { valSys.textContent = Math.round(sys); valSys.classList.remove('dim-val'); }
+  else         { valSys.textContent = '--'; valSys.classList.add('dim-val'); }
+  if (dia > 0) { valDia.textContent = Math.round(dia); valDia.classList.remove('dim-val'); }
+  else         { valDia.textContent = '--'; valDia.classList.add('dim-val'); }
+
+  // HRV
+  const hrv = data.hrv || 0;
+  if (hrv > 0) { valHrv.textContent = Math.round(hrv); valHrv.classList.remove('dim-val'); }
+  else         { valHrv.textContent = '--'; valHrv.classList.add('dim-val'); }
+
+  // Stress
+  const sc = data.stress;
+  if (sc !== undefined && sc >= 0) {
+    valStress.textContent = sc;
+    valStress.classList.remove('dim-val');
+    valStressL.textContent = '/ 100 · ' + (data.stressLevel || '');
+    stressBar.style.width = sc + '%';
+    stressBar.style.background = sc <= 30 ? 'var(--green)' : sc <= 50 ? 'var(--amber)' : sc <= 70 ? '#ff8a65' : 'var(--red)';
+    stressBar.style.boxShadow   = sc <= 30 ? '0 0 8px var(--green)' : sc <= 50 ? '0 0 8px var(--amber)' : '0 0 8px var(--red)';
+  } else {
+    valStress.textContent = '--'; valStress.classList.add('dim-val');
+    valStressL.textContent = '/ 100';
+    stressBar.style.width = '0%';
+  }
+
+  // push a synthetic PPG sample based on HR for waveform animation when no raw stream
+  if (hr > 0) {
+    const t = Date.now() / 1000;
+    const f = hr / 60;
+    const v = Math.sin(2 * Math.PI * f * t) * 600 + Math.sin(4 * Math.PI * f * t) * 120;
+    pushPpg(v);
+  }
+
+  // state-based status bar
+  const st = data.state;
+  if (st === 'NO_FINGER')   setStatus('⬤ WAITING — place finger on sensor', 'warn');
+  else if (st === 'CALIBRATING') setStatus('⬤ CALIBRATING — keep finger steady…', 'active');
+  else if (st === 'MONITORING')  setStatus('⬤ MONITORING — live vitals streaming', 'ok');
+  else if (st === 'SENSOR_ERROR') setStatus('⬤ SENSOR ERROR — check MAX30102 wiring', 'error');
+  else setStatus('⬤ CONNECTED', 'active');
+}
+
+// ── BLE STATE ─────────────────────────────────────────────
+let bleDevice = null, bleServer = null, txChar = null;
+
+async function connect() {
+  if (!navigator.bluetooth) { overlay.classList.remove('hidden'); return; }
+  try {
+    setStatus('Scanning for PPG-VITAL-MONITOR…', 'active');
+    bleDevice = await navigator.bluetooth.requestDevice({
+      filters: [{ name: 'PPG-VITAL-MONITOR' }],
+      optionalServices: [SERVICE_UUID]
+    });
+
+    chipDev.textContent = bleDevice.name || 'PPG-VITAL-MONITOR';
+    bleDevice.addEventListener('gattserverdisconnected', onDisconnect);
+
+    setStatus('Connecting…', 'active');
+    bleServer = await bleDevice.gatt.connect();
+    const service = await bleServer.getPrimaryService(SERVICE_UUID);
+    txChar        = await service.getCharacteristic(TX_CHAR_UUID);
+
+    // Read initial value
+    const val = await txChar.readValue();
+    handleNotify(val);
+
+    // Subscribe to notifications
+    await txChar.startNotifications();
+    txChar.addEventListener('characteristicvaluechanged', e => handleNotify(e.target.value));
+
+    // Connected UI
+    dot.className = 'dot connected';
+    bleBtn.classList.add('connected');
+    bleBtnText.textContent = 'DISCONNECT';
+    setStatus('⬤ CONNECTED — waiting for data…', 'active');
+
+  } catch (err) {
+    console.error(err);
+    if (err.name !== 'NotFoundError') {
+      setStatus('⚠ ' + err.message, 'error');
+    } else {
+      setStatus('DISCONNECTED — scan cancelled', '');
+    }
+    onDisconnect();
+  }
+}
+
+function handleNotify(dataView) {
+  try {
+    const text = new TextDecoder().decode(dataView.buffer || dataView);
+    const data = JSON.parse(text);
+    updateVitals(data);
+  } catch(e) { /* ignore parse errors */ }
+}
+
+function onDisconnect() {
+  dot.className = 'dot off';
+  bleBtn.classList.remove('connected');
+  bleBtnText.textContent = 'CONNECT BLE';
+  chipDev.textContent = '—';
+  chipState.textContent = '—';
+  chipFinger.textContent = '—';
+  setStatus('DISCONNECTED — press CONNECT BLE to begin', '');
+  bleDevice = null; bleServer = null; txChar = null;
+}
+
+async function disconnect() {
+  if (bleDevice && bleDevice.gatt.connected) {
+    await bleDevice.gatt.disconnect();
+  }
+  onDisconnect();
+}
+
+bleBtn.addEventListener('click', () => {
+  if (bleDevice && bleDevice.gatt.connected) disconnect();
+  else connect();
+});
+</script>
+</body>
+</html>
